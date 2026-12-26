@@ -15,7 +15,7 @@ Each case counts equally in the median. [See per-input timings and resource use]
 Add the library to a Rust project with Cargo.
 
 ```sh
-cargo add --git https://github.com/3esmit/rust-blockmean-1.git --branch codex/hash-compatibility-benchmarks blockmean-1
+cargo add --git https://github.com/3esmit/rust-blockmean-1.git --branch main blockmean-1
 ```
 
 ```rust
