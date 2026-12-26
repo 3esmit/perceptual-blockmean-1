@@ -1,21 +1,25 @@
-# perceptual-blockmean-1
+# blockmean-1
+
+Version 0.1.0
 
 OpenCV-style BlockMeanHash mode 1 in Rust using overlapping image blocks.
+
+[**Benchmark results**](#performance) · **4.12× to 11.11× speedup** over the reference across 5 inputs. Rust used **75.75% to 91.00% less time** per call. All 5 outputs matched.
 
 ## Usage
 
 Add the library to a Rust project with Cargo.
 
 ```sh
-cargo add --git https://github.com/3esmit/perceptual-blockmean-1.git perceptual-blockmean-1
+cargo add --git https://github.com/3esmit/rust-blockmean-1.git --branch codex/hash-compatibility-benchmarks blockmean-1
 ```
 
 ```rust
-use perceptual_blockmean_1::Rgb;
+use blockmean_1::Rgb;
 
 let rgb = vec![127; 64 * 64 * 3];
 let image = Rgb { width: 64, height: 64, pixels: &rgb };
-let signature = perceptual_blockmean_1::hash(&image).unwrap();
+let signature = blockmean_1::hash(&image).unwrap();
 ```
 
 Pass one decoded `Rgb` image with each dimension between 1 and 1024 pixels. Supply exactly `width * height * 3` bytes of packed RGB8 in row-major order, with orientation already applied.
@@ -24,45 +28,32 @@ The `Vec<String>` contains one 242-digit hexadecimal string. Compare the 961 win
 
 A 16×16 window advances eight pixels at a time across a 256×256 grayscale image. Each window sets a bit when its mean reaches or exceeds the image mean. Bits run across row boundaries, least significant bit first.
 
-## Implementation notes
+## Performance
 
-The previous implementation resized the input, stored a full 256×256 grayscale image and then summed its 8×8 tiles. This version uses the row processing from mode 0. It converts one RGB row at a time to grayscale and accumulates column sums over eight rows. Each group of eight columns produces one tile sum. Temporary rows and sums live on the stack.
+Times are medians per call. **Time vs. reference** shows the percentage of time saved or added. **Speedup** is reference time divided by Rust time. Values above 1× favor Rust.
 
-Mode 1 keeps a 32×32 grid of tile sums. Each group of four adjacent tiles forms a 16×16 window. An interior tile contributes to four windows but only once to the image mean. Summing the overlapping windows to compute that mean would give extra weight to interior pixels.
+### `hash` vs. OpenCV 5.1.0 IPP AVX2
 
-- At 256×256 the algorithm reads the original rows directly.
-- When each axis shrinks by a factor of two or four, the four central samples have equal weights. Rust adds their values per channel and rounds once with `(sum + 2) >> 2`.
-- For other sizes, Rust computes the same fixed-point interpolation weights as OpenCV, preserving the reciprocal scale and ties-to-even rounding. It caches two horizontally interpolated rows and delays rounding to RGB8 until after vertical interpolation.
+| Input | Time vs. reference | Speedup | Rust (µs) | Reference (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| 64×64 noise | **83.14% less** | 5.93× | 168.895 | 1,001.73 |
+| 512×512 noise | **83.67% less** | 6.12× | 159.872 | 978.751 |
+| 512×512 pattern | **84.60% less** | 6.49× | 171.925 | 1,116.418 |
+| 640×480 noise | **75.75% less** | 4.12× | 480.523 | 1,981.777 |
+| 1024×1024 noise | **91.00% less** | 11.11× | 203.017 | 2,255.77 |
 
-Each channel is rounded before grayscale conversion. The threshold is `ceil(image_sum / 256)` because a window covers 1/256 of the image. Comparing each integer window sum against that threshold is equivalent to `window_sum * 256 >= image_sum`, including ties. A tile sums to at most 16,320 and a window to at most 65,280. Both fit in `u16`. The full image sum uses `u32`.
+<details>
+<summary>hash — latency, throughput, CPU, memory, allocations and I/O</summary>
 
-The implementation packs all 31×31 decisions into a fixed 121-byte buffer. Bit `31*y + x` follows the preceding bit even across row boundaries. The seven unused high bits of the last byte stay zero. The public API still returns 242 hexadecimal digits. The crate uses safe Rust throughout with no runtime dependency on OpenCV.
+Each row uses 51 warm Rust calls and 21 reference calls. CPU is mean process time per call. Peak RSS includes the input, libraries and runtime. PSS counts a proportional share of resident pages. VM includes virtual reservations.
 
-**Compatibility.** All 121 bytes matched the previous Rust implementation and OpenCV 5.1.0 with IPP AVX2 in 7,965 tests covering 7,958 distinct RGB inputs. The suite checks each of the 961 bit positions, all 1,024 tile locations, ties, low contrast, photographs, rounding boundaries and every valid width and height in separate sweeps. Both Rust versions returned identical errors for 11 invalid inputs. Unit tests also compare all 1,024 tile sums with the full grayscale calculation before thresholding.
-
-### Lossless index storage
-
-An index can store each 242-digit hexadecimal value as 121 bytes, halving the payload. Keep the original byte order and restore leading zeros when formatting the string. Round-trip checks recovered every tested value. This is an optional storage format. The public API and hashing cost are unchanged.
-
-## Performance and resource use
-
-The v7 run checked all 5 cases below against freshly executed references and the v6 outputs. The v6 column gives the earlier Rust median for the same input. The two runs were independent, so changes between releases also reflect machine load.
-
-Tests used Rust 1.90.0 in release mode on Linux x86-64 with an Intel Xeon Platinum 8370C. Each process ran on one logical CPU. Different cases could run concurrently. Times are per call. Noise uses NumPy 2.3.5 with a fresh default_rng(51979) for each RGB size. The pattern combines gradients, XOR and products of pixel coordinates. RGB to BGR conversion occurs before the OpenCV timer. Rust returns hexadecimal strings. The reference timing excludes conversion to hexadecimal.
-
-CPU is mean process time per call. Peak RSS includes the input, libraries and runtime. PSS counts a proportional share of resident pages. VM includes virtual reservations. Rust used one thread.
-
-### `hash` and OpenCV 5.1.0 IPP AVX2
-
-All 5 outputs matched. Rust had a lower median in 5 of 5 cases. Each row uses 51 warm Rust calls and 21 reference calls. A ratio above 1 favors Rust.
-
-| Input | v6 µs | v7 µs | v7 p95 µs | Ref µs | Ref p95 µs | Ref / Rust | Calls/s |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64×64 noise | 168.6 | 168.9 | 328.1 | 1001.7 | 1372.8 | 5.931× | 5920.8 |
-| 512×512 noise | 159.3 | 159.9 | 197.3 | 978.8 | 2514.7 | 6.122× | 6255.0 |
-| 512×512 pattern | 159.2 | 171.9 | 348.5 | 1116.4 | 2634.7 | 6.494× | 5816.5 |
-| 640×480 noise | 418.3 | 480.5 | 752.8 | 1981.8 | 3814.2 | 4.124× | 2081.1 |
-| 1024×1024 noise | 210.6 | 203.0 | 354.9 | 2255.8 | 3545.5 | 11.111× | 4925.7 |
+| Input | Rust p95 µs | Ref p95 µs | Rust calls/s |
+| --- | ---: | ---: | ---: |
+| 64×64 noise | 328.1 | 1372.8 | 5920.8 |
+| 512×512 noise | 197.3 | 2514.7 | 6255.0 |
+| 512×512 pattern | 348.5 | 2634.7 | 5816.5 |
+| 640×480 noise | 752.8 | 3814.2 | 2081.1 |
+| 1024×1024 noise | 354.9 | 3545.5 | 4925.7 |
 
 | Input | CPU µs | Ref CPU µs | Peak RSS MiB | Ref RSS MiB | End PSS MiB | Peak VM MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -71,9 +62,6 @@ All 5 outputs matched. Rust had a lower median in 5 of 5 cases. Each row uses 51
 | 512×512 pattern | 217.9 | 1432.6 | 2.64 | 41.81 | 1.94 | 8.21 |
 | 640×480 noise | 478.3 | 2301.2 | 2.95 | 42.29 | 2.25 | 8.21 |
 | 1024×1024 noise | 263.1 | 2420.7 | 5.07 | 46.51 | 4.37 | 11.21 |
-
-<details>
-<summary>Rust allocations, throughput and operating system counters</summary>
 
 Each heap column is in bytes. The allocation counts separate new allocations and reallocations. Growth sums requests plus positive resize increments. Output is live heap held by the returned value.
 
@@ -135,26 +123,35 @@ Each row uses 21 warm calls. Match compares the complete output against the sele
 <details>
 <summary>Measurement method</summary>
 
-The Rust timer covers the public call on in-memory input after five warm-ups. It excludes startup, input loading, result checks and destruction. First call reports one cold measurement. A separate CPU batch includes result destruction. Calls/s is the reciprocal of the median. The p95 column uses nearest rank.
+Tests used Rust 1.90.0 in release mode on Linux x86-64 with an Intel Xeon Platinum 8370C. Each process used one logical CPU. Different inputs could run concurrently.
 
-A separate Rust executable records live heap bytes above the pre-call baseline. The input, stack space and allocator overhead are excluded. All 11 warm allocation checks agreed. Exact agreement applies to the cases and reference versions shown.
+Noise uses NumPy 2.3.5 with a fresh default_rng(51979) for each RGB size. The pattern combines gradients, XOR and products of pixel coordinates. RGB to BGR conversion occurs before the OpenCV timer. Rust returns hexadecimal strings. The reference timing excludes conversion to hexadecimal.
 
-</details>
+The Rust timer covers the public call on in-memory input after five warm-ups. It excludes startup, input loading, result checks and destruction. The CPU batch includes result destruction. Calls/s is the reciprocal of the median. The p95 column uses nearest rank.
 
-<details>
-<summary>Earlier optimization study · v4 and v5</summary>
-
-The earlier study compared v4 and v5 using 36 batches of 13 calls per implementation and input. These medians are in µs. Wins count batches with a lower median than the preceding Rust implementation.
-
-| Input | Prior Rust µs | Optimized Rust µs | OpenCV 5.1 µs | Time saved vs prior | OpenCV / optimized | Wins vs prior |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64×64 noise | 476.5 | 168.9 | 923.8 | 64.5% | 5.47× | 36/36 |
-| 512×512 noise | 435.5 | 160.2 | 857.1 | 63.2% | 5.35× | 36/36 |
-| 512×512 pattern | 437.0 | 159.7 | 851.3 | 63.5% | 5.33× | 36/36 |
-| 640×480 noise | 488.6 | 421.0 | 1721.1 | 13.8% | 4.09× | 36/36 |
-| 1024×1024 noise | 446.4 | 202.8 | 1778.2 | 54.6% | 8.77× | 36/36 |
+A separate Rust executable measures live heap bytes above the pre-call baseline. Input, stack space and allocator overhead are excluded. All 11 warm allocation checks agreed. Exact agreement applies to the inputs and reference profiles shown.
 
 </details>
+
+## Implementation notes
+
+Rust converts one RGB row at a time to grayscale and accumulates column sums over eight rows. Each group of eight adjacent columns gives one tile sum. Temporary rows and sums live on the stack.
+
+Mode 1 keeps a 32×32 grid of tile sums. Each group of four adjacent tiles forms a 16×16 window. An interior tile contributes to four windows but only once to the image mean. Summing the overlapping windows to compute that mean would give extra weight to interior pixels.
+
+- At 256×256 the algorithm reads the original rows directly.
+- When each axis shrinks by a factor of two or four, the four central samples have equal weights. Rust adds their values per channel and rounds once with `(sum + 2) >> 2`.
+- For other sizes, Rust computes the same fixed-point interpolation weights as OpenCV, preserving the reciprocal scale and ties-to-even rounding. It caches two horizontally interpolated rows and delays rounding to RGB8 until after vertical interpolation.
+
+Each channel is rounded before grayscale conversion. The threshold is `ceil(image_sum / 256)` because a window covers 1/256 of the image. Comparing each integer window sum against that threshold is equivalent to `window_sum * 256 >= image_sum`, including ties. A tile sums to at most 16,320 and a window to at most 65,280. Both fit in `u16`. The full image sum uses `u32`.
+
+The implementation packs all 31×31 decisions into a fixed 121-byte buffer. Bit `31*y + x` follows the preceding bit even across row boundaries. The seven unused high bits of the last byte stay zero. The crate uses safe Rust throughout with no runtime dependency on OpenCV.
+
+**Compatibility.** All 121 bytes match OpenCV 5.1.0 with IPP AVX2 in 7,965 cases covering 7,958 distinct RGB inputs. The suite exercises every bit position, ties, low contrast, photographs, rounding boundaries and every valid width and height in separate sweeps. It also checks 11 invalid inputs. Unit tests compare all 1,024 tile sums with the full grayscale calculation before thresholding.
+
+### Lossless index storage
+
+An index can store each 242-digit hexadecimal value as 121 bytes, halving the payload. Keep the original byte order and restore leading zeros when formatting the string.
 
 ## Development
 
@@ -166,4 +163,4 @@ Run `cargo test --all-features` with Rust 1.90 or later.
 
 ## Origin and license
 
-Original Rust implementation at revision `cf2593cf24a7f5633393ce2afda87690086749eb`. See [AGPL-3.0-or-later](https://github.com/3esmit/perceptual-blockmean-1/blob/0c4c7ae47624a971124c01681ae90aa5468c635f/LICENSE).
+This Rust implementation is licensed under [AGPL-3.0-or-later](https://github.com/3esmit/rust-blockmean-1/blob/main/LICENSE).
