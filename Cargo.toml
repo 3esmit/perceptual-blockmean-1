@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.90"
 description = "OpenCV-style BlockMeanHash mode 1 in Rust using overlapping image blocks."
+keywords = ["block-mean-hash", "opencv", "image-hashing", "overlapping-blocks", "image-similarity"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/3esmit/rust-blockmean-1"
 
